@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ma Météo Douce">
+<title>Ma Météo Douce</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23FFE11A'/%3E%3Cpath d='M50 82 C14 56 8 34 24 22 C36 13 46 20 50 29 C54 20 64 13 76 22 C92 34 86 56 50 82Z' fill='%23FF8FC7' stroke='%231b1b3a' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='40' cy='44' r='4.5' fill='%231b1b3a'/%3E%3Ccircle cx='60' cy='44' r='4.5' fill='%231b1b3a'/%3E%3Cpath d='M43 56 Q50 63 57 56' fill='none' stroke='%231b1b3a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23FFE11A'/%3E%3Cpath d='M50 82 C14 56 8 34 24 22 C36 13 46 20 50 29 C54 20 64 13 76 22 C92 34 86 56 50 82Z' fill='%23FF8FC7' stroke='%231b1b3a' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='40' cy='44' r='4.5' fill='%231b1b3a'/%3E%3Ccircle cx='60' cy='44' r='4.5' fill='%231b1b3a'/%3E%3Cpath d='M43 56 Q50 63 57 56' fill='none' stroke='%231b1b3a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+html,body{margin:0;background:#FFFDF7;font-family:'Fredoka','Trebuchet MS','Comic Sans MS',sans-serif;color:#1b1b3a}
+body{background-image:radial-gradient(#f3e9d2 1.2px,transparent 1.2px);background-size:22px 22px}
+.pop{animation:pop .35s ease-out}
+@keyframes pop{0%{transform:scale(.8)}60%{transform:scale(1.06)}100%{transform:scale(1)}}
+.fall{position:fixed;top:-20px;z-index:60;pointer-events:none;animation:fall 1.8s ease-in forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(540deg);opacity:.9}}
+.wob:active{transform:translate(3px,3px);box-shadow:0 0 0 #1b1b3a!important}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+const INK = '#1b1b3a', KEY = 'meteo-douce-v1';
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const addDays = (d,n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+const diff = (a,b) => Math.round((a - b) / 864e5);
+const todayD = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
+
+const DEFAULT_TOOLS = [
+  { id:'eau', t:'Boire un grand verre d’eau', e:'💧' },
+  { id:'sucre', t:'Manger un truc sucré ou protéiné', e:'🍫' },
+  { id:'decision', t:'Ne prendre aucune décision radicale aujourd’hui', e:'🛑' },
+  { id:'plaid', t:'Mettre un plaid ou du froid sur le visage', e:'🧣' },
+  { id:'calin', t:'Envoyer « j’ai besoin d’un câlin / d’être rassurée »', e:'💌', copy:'Coucou, j’ai besoin d’un câlin et d’être rassurée aujourd’hui. Ça n’a rien à voir avec toi, c’est mes hormones. 💛' },
+];
+const ENERGY = [['🪫','Batterie vide'],['🌫️','Brouillard épais'],['🚀','Mode turbo'],['🍃','Calme']];
+const MOOD = [['☀️','Ciel bleu'],['⛅','Nuageux'],['⛈️','Orage'],['🫧','Hypersensible']];
+const BODY = [['🌀','Crampes'],['😴','Fatigue'],['🍔','Faim de loup'],['✨','RAS']];
+const CHEERS = ['Bravo, c’est noté ! ⭐','Tu gères comme une reine 👑','Merci de prendre soin de toi 💛','Hop, c’est fait. Zéro pression 🌈','Doux et efficace, bien joué 🍓','Une petite étoile pour toi ✨'];
+
+function demo() {
+  const t = todayD(), s = n => ymd(addDays(t,-n));
+  const starts = [s(76), s(48), s(20)];
+  const ends = {}; starts.forEach(x => ends[x] = ymd(addDays(parse(x),4)));
+  const checkins = {
+    [s(1)]:{energy:'🌫️',mood:'⛈️',body:'🌀'}, [s(2)]:{energy:'🪫',mood:'⛅',body:'😴'},
+    [s(3)]:{energy:'🍃',mood:'⛅',body:'🍔'}, [s(5)]:{energy:'🚀',mood:'☀️',body:'✨'},
+    [s(9)]:{energy:'🚀',mood:'☀️',body:'✨'}, [s(18)]:{energy:'🪫',mood:'⛅',body:'🌀'},
+    [s(19)]:{energy:'🪫',mood:'⛅',body:'🌀'},
+    [s(21)]:{energy:'🌫️',mood:'⛈️',body:'😴'}, [s(22)]:{energy:'🪫',mood:'🫧',body:'🌀'}, [s(23)]:{energy:'🌫️',mood:'⛈️',body:'🍔'},
+    [s(25)]:{energy:'🌫️',mood:'⛈️',body:'😴'}, [s(27)]:{energy:'🌫️',mood:'🫧',body:'🍔'}, [s(28)]:{energy:'🍃',mood:'⛅',body:'✨'},
+    [s(49)]:{energy:'🪫',mood:'⛈️',body:'🌀'}, [s(50)]:{energy:'🌫️',mood:'🫧',body:'😴'}, [s(52)]:{energy:'🌫️',mood:'⛈️',body:'🍔'},
+    [s(54)]:{energy:'🪫',mood:'🫧',body:'😴'}, [s(47)]:{energy:'🍃',mood:'⛅',body:'🌀'}, [s(46)]:{energy:'🚀',mood:'☀️',body:'✨'}, [s(45)]:{energy:'🚀',mood:'☀️',body:'✨'},
+  };
+  return { starts, ends, cycleLen:28, periodLen:5, checkins, tools:DEFAULT_TOOLS, done:{} };
+}
+function normalize(d) {
+  const sorted = [...d.starts].sort(), keep = [], ends = { ...d.ends };
+  sorted.forEach(s => {
+    const last = keep[keep.length - 1];
+    if (last && diff(parse(s), parse(last)) <= 10) { if (ends[s] && !ends[last]) ends[last] = ends[s]; delete ends[s]; }
+    else keep.push(s);
+  });
+  return { ...d, starts: keep, ends };
+}
+function load() {
+  try { const r = localStorage.getItem(KEY); if (r) { const d = JSON.parse(r); if (d && d.starts) return normalize(d); } } catch (e) {}
+  return demo();
+}
+
+/* ---------- Illustrations ---------- */
+const AppIconBadge = ({ size = 44 }) => (
+  <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" className="rounded-2xl border-[3px] shrink-0" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>
+    <rect width="100" height="100" rx="22" fill="#FFE11A"/>
+    <path d="M50 82 C14 56 8 34 24 22 C36 13 46 20 50 29 C54 20 64 13 76 22 C92 34 86 56 50 82Z" fill="#FF8FC7" stroke={INK} strokeWidth="5" strokeLinejoin="round"/>
+    <circle cx="40" cy="44" r="4.5" fill={INK}/><circle cx="60" cy="44" r="4.5" fill={INK}/>
+    <path d="M43 56 Q50 63 57 56" fill="none" stroke={INK} strokeWidth="4" strokeLinecap="round"/>
+  </svg>
+);
+const Heart = ({ s = 80, fill = '#FF8FC7', className = '' }) => (
+  <svg width={s} height={s*.9} viewBox="0 0 100 90" className={className} aria-hidden="true">
+    <path d="M50 85 C10 55 2 30 20 15 C34 4 46 14 50 24 C54 14 66 4 80 15 C98 30 90 55 50 85Z" fill={fill} stroke={INK} strokeWidth="4" strokeLinejoin="round"/>
+    <circle cx="38" cy="40" r="5" fill={INK}/><circle cx="62" cy="40" r="5" fill={INK}/>
+    <circle cx="39.5" cy="38.5" r="1.6" fill="#fff"/><circle cx="63.5" cy="38.5" r="1.6" fill="#fff"/>
+    <ellipse cx="29" cy="52" rx="5" ry="3" fill="#FF5A6E" opacity=".6"/><ellipse cx="71" cy="52" rx="5" ry="3" fill="#FF5A6E" opacity=".6"/>
+    <path d="M42 54 Q50 63 58 54" fill="none" stroke={INK} strokeWidth="3.5" strokeLinecap="round"/>
+  </svg>
+);
+const Star = ({ s = 50, fill = '#FFE11A', className = '' }) => (
+  <svg width={s} height={s} viewBox="0 0 100 100" className={className} aria-hidden="true">
+    <polygon points="50,4 61,36 96,38 68,58 79,92 50,72 21,92 32,58 4,38 39,36" fill={fill} stroke={INK} strokeWidth="4" strokeLinejoin="round"/>
+  </svg>
+);
+const Flower = ({ s = 56, petal = '#B79CFF', className = '' }) => (
+  <svg width={s} height={s} viewBox="0 0 100 100" className={className} aria-hidden="true">
+    {[0,72,144,216,288].map(a => <ellipse key={a} cx="50" cy="26" rx="15" ry="21" fill={petal} stroke={INK} strokeWidth="3.5" transform={`rotate(${a} 50 50)`}/>)}
+    <circle cx="50" cy="50" r="14" fill="#FFE11A" stroke={INK} strokeWidth="3.5"/>
+    <circle cx="46" cy="48" r="2.2" fill={INK}/><circle cx="55" cy="48" r="2.2" fill={INK}/>
+    <path d="M45 54 Q50 58 56 54" fill="none" stroke={INK} strokeWidth="2.5" strokeLinecap="round"/>
+  </svg>
+);
+const Icon = ({ n }) => {
+  const p = { fill:'none', stroke:'currentColor', strokeWidth:2.5, strokeLinecap:'round', strokeLinejoin:'round' };
+  const d = {
+    home:<><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></>,
+    smile:<><circle cx="12" cy="12" r="9"/><path d="M8 14c1.5 2 6.5 2 8 0"/><path d="M9 9h.01M15 9h.01"/></>,
+    cal:<><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 11h18"/></>,
+    shield:<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>,
+    left:<path d="M15 5l-7 7 7 7"/>, right:<path d="M9 5l7 7-7 7"/>, plus:<path d="M12 5v14M5 12h14"/>, x:<path d="M6 6l12 12M18 6L6 18"/>,
+  }[n];
+  return <svg width="26" height="26" viewBox="0 0 24 24" {...p}>{d}</svg>;
+};
+
+/* ---------- Cycle logic ---------- */
+function useCycle(data) {
+  return useMemo(() => {
+    const starts = [...data.starts].sort();
+    let L = data.cycleLen || 28;
+    const gaps = starts.slice(1).map((s, i) => diff(parse(s), parse(starts[i]))).filter(g => g >= 20 && g <= 45).slice(-4);
+    if (gaps.length) L = Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length);
+    const isBad = v => v && (v.mood === '⛈️' || v.mood === '🫧');
+    const pre = { n: 0, bad: 0 }, post = { n: 0, bad: 0 };
+    let maxBad = 0;
+    Object.entries(data.checkins).forEach(([k, v]) => {
+      if (!v || !v.mood) return;
+      const dt = parse(k);
+      const nxt = starts.find(s => parse(s) > dt);
+      if (nxt) { const b = diff(parse(nxt), dt); if (b <= 7) { pre.n++; if (isBad(v)) pre.bad++; } if (b <= 14 && isBad(v) && b > maxBad) maxBad = b; }
+      let st = null; for (const s of starts) { if (parse(s) <= dt) st = s; }
+      if (st) { const d = diff(dt, parse(st)) + 1; if (d <= 7) { post.n++; if (isBad(v)) post.bad++; } }
+    });
+    const learned = pre.bad >= 3;
+    const T = learned ? Math.min(12, Math.max(5, maxBad)) : 7;
+    const lens = starts.filter(s => data.ends[s]).map(s => diff(parse(data.ends[s]), parse(s)) + 1).filter(n => n >= 2 && n <= 10).slice(-4);
+    const PL = lens.length ? Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) : (data.periodLen || 5);
+    const nLens = lens.length;
+    const all = starts.map(parse);
+    if (all.length) { let last = all[all.length-1]; for (let i = 0; i < 4; i++) { last = addDays(last, L); all.push(last); } }
+    const real = new Set(starts);
+    const info = date => {
+      let st = null;
+      for (const s of all) { if (s <= date) st = s; else break; }
+      if (!st) return null;
+      const d = diff(date, st) + 1, key = ymd(st), isReal = real.has(key);
+      if (d > L + 12) return null;
+      const endS = data.ends[key];
+      const pl = endS ? diff(parse(endS), st) + 1 : PL;
+      const open = isReal && !endS && d <= 10 && d <= Math.max(PL, diff(todayD(), st) + 1);
+      return { d, key, isReal, period: d <= pl || open, ovul: d === L - 14, tdpm: d >= L - T + 1 && d <= L + 3, pl };
+    };
+    return { info, L, T, PL, nLens, pre, post, learned, starts };
+  }, [data]);
+}
+
+function Confetti({ burst }) {
+  const parts = useMemo(() => {
+    if (!burst) return [];
+    const cols = ['#FFE11A','#2F5BFF','#FF3B4E','#FF8FC7','#7ED957','#B79CFF'];
+    return Array.from({ length: 26 }, (_, i) => ({ i, left: Math.random()*100, c: cols[i%6], d: Math.random()*.5, e: ['★','♥','●','✿'][i%4], sz: 16 + Math.random()*16 }));
+  }, [burst]);
+  return <>{parts.map(p => <span key={burst+'-'+p.i} className="fall" style={{ left: p.left+'%', color: p.c, fontSize: p.sz, animationDelay: p.d+'s' }}>{p.e}</span>)}</>;
+}
+
+const Card = ({ children, color = '#fff', className = '' }) => (
+  <div className={'rounded-3xl border-4 p-4 ' + className} style={{ borderColor: INK, background: color, boxShadow: '5px 5px 0 ' + INK }}>{children}</div>
+);
+
+/* ---------- App ---------- */
+function App() {
+  const [data, setData] = useState(load);
+  const [tab, setTab] = useState('home');
+  const [burst, setBurst] = useState(0);
+  const [toast, setToast] = useState(null);
+  const [month, setMonth] = useState(() => { const t = todayD(); return new Date(t.getFullYear(), t.getMonth(), 1); });
+  const [sel, setSel] = useState(ymd(todayD()));
+  const [newTool, setNewTool] = useState('');
+  const [pastDate, setPastDate] = useState('');
+  const [draft, setDraft] = useState({});
+  const [ciDay, setCiDay] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const prev = useRef(null);
+  const timer = useRef(null);
+  const { info, L, T, PL, nLens, pre, post, learned } = useCycle(data);
+  const today = todayD(), tk = ymd(today);
+  const ti = info(today);
+  const c0 = data.checkins[tk];
+  const doneToday = !!(c0 && (c0.energy || c0.mood || c0.body));
+
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} }, [data]);
+
+  const say = (msg, undo) => {
+    setBurst(b => b + 1); setToast({ msg, undo });
+    clearTimeout(timer.current); timer.current = setTimeout(() => setToast(null), 4500);
+  };
+  const update = (fn, msg, canUndo) => {
+    prev.current = data;
+    setData(d => fn(d));
+    say(msg || CHEERS[Math.floor(Math.random()*CHEERS.length)], canUndo);
+  };
+
+  const lastStart = [...data.starts].sort().pop();
+  const inPeriod = lastStart && !data.ends[lastStart] && diff(today, parse(lastStart)) < 10 && diff(today, parse(lastStart)) >= 0;
+  const bigAction = () => {
+    if (inPeriod) update(d => ({ ...d, ends: { ...d.ends, [lastStart]: tk } }), 'Règles terminées. Tu as été super 🌸', true);
+    else addStartOn(tk);
+  };
+  const addStartOn = k => {
+    if (!k || parse(k) > today) { say('Choisis un jour jusqu’à aujourd’hui 🌼'); return; }
+    if (data.starts.includes(k)) { say('Ce jour est déjà noté 🌸'); return; }
+    const near = data.starts.find(s => Math.abs(diff(parse(s), parse(k))) <= 10);
+    if (near && parse(near) < parse(k)) { say('Tes règles sont déjà notées depuis le ' + parse(near).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) + ' 🌸'); return; }
+    const endK = ymd(addDays(parse(k), PL - 1));
+    update(d => {
+      const ends = { ...d.ends }; let starts = d.starts;
+      if (near) { starts = starts.filter(s => s !== near); if (ends[near]) ends[k] = ends[near]; delete ends[near]; }
+      if (!ends[k] && parse(endK) < today) ends[k] = endK;
+      return { ...d, starts: [...starts, k], ends };
+    }, near ? 'J’ai déplacé le début de tes règles au bon jour 🍓' : 'C’est ajouté, merci de me l’avoir dit 🍓', true);
+    setPastDate(''); setSel(k);
+  };
+  const removeStart = k => update(d => ({ ...d, starts: d.starts.filter(x => x !== k), ends: Object.fromEntries(Object.entries(d.ends).filter(([s]) => s !== k)) }), 'Retiré, aucun souci 🌼', true);
+  const checkin = (field, val) => update(d => ({ ...d, checkins: { ...d.checkins, [tk]: { ...(d.checkins[tk]||{}), [field]: (d.checkins[tk]||{})[field] === val ? undefined : val } } }));
+  const toggleTool = id => {
+    const cur = data.done[tk] || [], has = cur.includes(id);
+    update(d => ({ ...d, done: { ...d.done, [tk]: has ? cur.filter(x => x !== id) : [...cur, id] } }), has ? 'Pas de souci, on décoche 🌼' : undefined);
+  };
+  const addTool = () => {
+    const t = newTool.trim(); if (!t) return;
+    update(d => ({ ...d, tools: [...d.tools, { id: 'c' + Date.now(), t, e: '🌟', custom: true }] }), 'Ajouté à ta boîte à outils 🧰'); setNewTool('');
+  };
+  const delTool = id => update(d => ({ ...d, tools: d.tools.filter(x => x.id !== id) }), 'Retiré 🗑️');
+  const copyMsg = async txt => { try { await navigator.clipboard.writeText(txt); say('Message copié, colle-le où tu veux 💌'); } catch (e) { say('Copie impossible ici, tu peux le recopier à la main 💌'); } };
+  const resetDemo = () => { setData(demo()); say('Données de démo remises ✨'); };
+
+  const inTdpm = ti && ti.tdpm;
+  const toTdpm = ti ? (L - T + 1) - ti.d : null;
+  const phase = !ti ? 'Pas encore de données' : ti.period ? 'Phase des règles' : ti.ovul ? 'Ovulation' : ti.tdpm ? 'Zone de turbulences' : ti.d < L - 14 ? 'Phase montante' : 'Phase lutéale';
+  const radar = !ti ? { e:'🌈', t:'Dis-moi quand tes règles commencent', c:'#E9E1FF' }
+    : inTdpm ? { e:'⛈️', t:'Zone de turbulences : les émotions peuvent être plus fortes. Ça passe.', c:'#E9E1FF' }
+    : toTdpm > 0 && toTdpm <= 5 ? { e:'⛅', t:`Des nuages s’approchent dans environ ${toTdpm} jour${toTdpm>1?'s':''}. On prépare le plaid.`, c:'#FFF4B8' }
+    : { e:'☀️', t:'Ciel plutôt dégagé. Profites-en doucement.', c:'#DFF7C8' };
+
+  const Tools = () => {
+    const done = data.done[tk] || [];
+    return (
+      <Card color="#FFF4B8">
+        <h3 className="text-xl font-bold mb-2">🧰 Ma boîte à outils survie</h3>
+        <div className="space-y-2">
+          {data.tools.map(x => {
+            const on = done.includes(x.id);
+            return (
+              <div key={x.id} className="flex items-center gap-2">
+                <button onClick={() => toggleTool(x.id)} className={'wob flex-1 flex items-center gap-3 text-left rounded-2xl border-[3px] px-3 py-3 font-medium ' + (on ? 'bg-[#7ED957]' : 'bg-white')} style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>
+                  <span className="text-2xl">{on ? '✅' : x.e}</span><span className={on ? 'line-through opacity-70' : ''}>{x.t}</span>
+                </button>
+                {x.copy && <button onClick={() => copyMsg(x.copy)} className="wob rounded-2xl border-[3px] bg-[#FF8FC7] px-3 py-3 text-sm font-semibold" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>Copier</button>}
+                {x.custom && <button aria-label="Retirer" onClick={() => delTool(x.id)} className="rounded-full border-2 bg-white p-1" style={{ borderColor: INK }}><Icon n="x"/></button>}
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex gap-2 mt-3">
+          <input value={newTool} onChange={e => setNewTool(e.target.value)} onKeyDown={e => e.key === 'Enter' && addTool()} placeholder="Ajouter mon propre rappel…" className="flex-1 min-w-0 rounded-2xl border-[3px] px-3 py-2 bg-white outline-none" style={{ borderColor: INK }}/>
+          <button onClick={addTool} aria-label="Ajouter" className="wob rounded-2xl border-[3px] bg-[#2F5BFF] text-white px-3" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}><Icon n="plus"/></button>
+        </div>
+      </Card>
+    );
+  };
+
+  const Pattern = () => (
+    <Card color="#DFF7C8">
+      <div className="flex gap-3 items-center"><Star s={44}/><h3 className="text-lg font-bold leading-tight">Ce que j’ai appris sur toi</h3></div>
+      {learned ? (
+        <>
+          <p className="mt-2 leading-snug">Tes tempêtes arrivent surtout environ <b>{T} jours avant</b> tes règles ({pre.bad} jours orageux sur {pre.n} check-ins pendant cette dernière semaine).</p>
+          <p className="mt-1 leading-snug">{post.n > 0 && post.bad / post.n < pre.bad / Math.max(1, pre.n) ? <>Dès que les règles arrivent, ça se calme : {post.bad} jour{post.bad > 1 ? 's' : ''} orageux sur {post.n} la semaine suivante. 🌤️</> : <>Continue les check-ins : je vérifie si ça se calme après l’arrivée des règles. 🌤️</>}</p>
+          <p className="mt-1 text-sm opacity-70">Ta zone de turbulences est réglée sur tes habitudes (cycle d’environ {L} jours).</p>
+        </>
+      ) : (
+        <p className="mt-2 leading-snug">Je commence à te connaître. Fais quelques check-ins météo avant tes règles et je repérerai ton schéma. En attendant, ta zone de turbulences est réglée sur les 7 jours avant. 🌱</p>
+      )}
+      <p className="mt-2 leading-snug">🍓 {nLens > 0 ? <>Tes règles durent en général <b>{PL} jours</b> : je m’adapte à tes {nLens} dernière{nLens > 1 ? 's' : ''} fois et je prévois la suite pareil.</> : <>Pour l’instant je pars sur {PL} jours. Note la fin de tes règles (« Mes règles sont finies ») et j’apprendrai leur durée.</>}</p>
+    </Card>
+  );
+
+  const Shield = () => (
+    <div className="space-y-4">
+      <Card color="#E9E1FF">
+        <div className="flex items-center gap-3"><Heart s={64}/><h2 className="text-2xl font-bold leading-tight">Tu n’es pas « trop », tu es dans la tempête</h2></div>
+        <p className="mt-3 text-lg leading-snug">Ce que tu ressens est réel, <b>et</b> la chute hormonale l’amplifie : sentiment d’abandon, vide, colère qui monte d’un coup, envie de tout plaquer, rejet ressenti partout.</p>
+        <p className="mt-2 text-lg leading-snug">👉 Ces vagues sont <b>temporaires</b>. Ce n’est pas toi le problème, c’est la météo hormonale. Elle va changer.</p>
+        <p className="mt-2 text-lg leading-snug">Ce soir, on ne tranche rien. Demain, tu y verras plus clair. 🌅</p>
+      </Card>
+      {Pattern()}
+      {Tools()}
+      <Card color="#fff">
+        <p className="text-base leading-snug">💛 Si c’est trop lourd, ou si des idées de te faire du mal arrivent, parle à quelqu’un maintenant : en France, le <b>3114</b> répond 24h/24 (gratuit). Tu n’as pas à porter ça seule.</p>
+      </Card>
+    </div>
+  );
+
+  const Pick = ({ title, opts, field, color }) => {
+    const cur = draft[field];
+    return (
+      <div>
+        <h3 className="text-lg font-bold mb-2">{title}</h3>
+        <div className="grid grid-cols-2 gap-3">
+          {opts.map(([e, l]) => (
+            <button key={e} onClick={() => setDraft(dr => ({ ...dr, [field]: dr[field] === e ? undefined : e }))} className={'wob relative rounded-3xl border-4 py-4 flex flex-col items-center ' + (cur === e ? 'pop' : '')} style={{ borderColor: INK, background: cur === e ? color : '#fff', boxShadow: cur === e ? '0 0 0 ' + INK : '4px 4px 0 ' + INK, transform: cur === e ? 'translate(3px,3px)' : 'none' }}>
+              <span className="text-4xl">{e}</span><span className="font-semibold mt-1">{l}</span>
+              {cur === e && <span className="absolute top-1 right-2 text-lg">✅</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const Home = () => (
+    <div className="space-y-4">
+      <div className="relative flex items-center justify-center gap-3 pt-2">
+        <Star s={30} className="hidden sm:block rotate-[-12deg]"/>
+        <AppIconBadge size={48}/>
+        <div className="text-left">
+          <h1 className="text-3xl font-bold leading-none">Ma Météo Douce</h1>
+          <p className="text-sm opacity-80 mt-0.5">Un clic, et c’est fait. Zéro pression 🌈</p>
+        </div>
+        <Flower s={36} petal="#FF8FC7" className="hidden sm:block"/>
+      </div>
+      <button onClick={bigAction} className={'wob w-full rounded-[2.5rem] border-4 px-5 py-8 flex flex-col items-center gap-2 ' + (inPeriod ? 'bg-[#7ED957]' : 'bg-[#FF3B4E] text-white')} style={{ borderColor: INK, boxShadow: '7px 7px 0 ' + INK }}>
+        <Heart s={86} fill={inPeriod ? '#FFE11A' : '#FF8FC7'}/>
+        <span className="text-2xl font-bold leading-tight" style={{ color: inPeriod ? INK : '#fff' }}>{inPeriod ? 'Mes règles sont finies' : 'Mes règles ont commencé aujourd’hui'}</span>
+      </button>
+      <Card color="#fff">
+        <div className="font-bold mb-2">Tu as oublié de noter ? Aucun souci 🙈</div>
+        <div className="flex flex-wrap gap-2 items-center">
+          <button onClick={() => addStartOn(ymd(addDays(today, -1)))} className="wob rounded-2xl border-[3px] bg-[#FFE11A] px-3 py-2 font-semibold" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>Elles ont commencé hier</button>
+          <input type="date" max={tk} value={pastDate} onChange={e => setPastDate(e.target.value)} aria-label="Autre jour" className="rounded-2xl border-[3px] px-2 py-2 bg-white" style={{ borderColor: INK }}/>
+          <button onClick={() => addStartOn(pastDate)} className="wob rounded-2xl border-[3px] bg-[#7ED957] px-3 py-2 font-semibold" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>Ajouter ce jour</button>
+        </div>
+      </Card>
+      <div className="grid grid-cols-2 gap-3">
+        <Card color="#FFE11A" className="text-center"><div className="text-sm font-semibold">Jour du cycle</div><div className="text-5xl font-bold">{ti ? ti.d : '–'}</div><div className="text-sm font-medium">{phase}</div></Card>
+        <Card color={radar.c}><div className="text-sm font-semibold">Météo-Radar TDPM</div><div className="text-4xl">{radar.e}</div><div className="text-sm font-medium leading-tight">{radar.t}</div></Card>
+      </div>
+      {inTdpm && <Card color="#E9E1FF"><div className="flex gap-3 items-center"><Flower s={52}/><p className="font-medium leading-snug">Tu entres dans la zone de turbulences. Si les émotions montent, souviens-toi : c’est hormonal et temporaire, et ça redescend d’habitude dès que tes règles arrivent. 💜</p></div></Card>}
+      {Pattern()}
+      <button onClick={() => setTab('shield')} className="wob w-full rounded-3xl border-4 bg-[#2F5BFF] text-white py-4 text-xl font-bold flex items-center justify-center gap-2" style={{ borderColor: INK, boxShadow: '5px 5px 0 ' + INK }}>⛈️ Alerte tempête émotionnelle</button>
+      <button onClick={() => setTab('checkin')} className="wob w-full rounded-3xl border-4 bg-[#FFE11A] py-3 text-lg font-bold" style={{ borderColor: INK, boxShadow: '4px 4px 0 ' + INK }}>{doneToday ? '✅ Check-in du jour fait' : 'Check-in du jour : 10 secondes ✨'}</button>
+    </div>
+  );
+
+  const Checkin = () => {
+    const key = ymd(addDays(today, ciDay));
+    const saved = data.checkins[key];
+    const has = !!(saved && (saved.energy || saved.mood || saved.body));
+    const count = ['energy', 'mood', 'body'].filter(f => draft[f]).length;
+    const lab = (opts, v) => { const f = opts.find(o => o[0] === v); return f ? f[1] : null; };
+    const switchDay = n => { setCiDay(n); setDraft(data.checkins[ymd(addDays(today, n))] || {}); setEditing(false); };
+    const save = () => {
+      if (!count) { say('Choisis au moins une petite chose, une seule suffit 🌼'); return; }
+      update(d => ({ ...d, checkins: { ...d.checkins, [key]: { ...draft } } }), 'Ta journée est enregistrée. Bravo ! 🎉');
+      setEditing(false);
+    };
+    return (
+      <div className="space-y-5">
+        <div className="text-center"><h2 className="text-2xl font-bold">Check-in du jour</h2><p className="opacity-80">Une fois par jour, 3 questions, 10 secondes. Tu appuies sur « Enregistrer » à la fin.</p></div>
+        <div className="flex gap-2 justify-center">
+          {[[0, 'Aujourd’hui'], [-1, 'Hier']].map(([n, l]) => (
+            <button key={n} onClick={() => switchDay(n)} className="rounded-2xl border-[3px] px-4 py-2 font-semibold" style={{ borderColor: INK, background: ciDay === n ? '#FFE11A' : '#fff', boxShadow: ciDay === n ? 'none' : '3px 3px 0 ' + INK }}>{l}</button>
+          ))}
+        </div>
+        {has && !editing ? (
+          <Card color="#DFF7C8" className="text-center">
+            <div className="text-xl font-bold">✅ Check-in enregistré</div>
+            <div className="text-5xl my-3">{[saved.energy, saved.mood, saved.body].filter(Boolean).join(' ')}</div>
+            <div className="font-medium">{[lab(ENERGY, saved.energy), lab(MOOD, saved.mood), lab(BODY, saved.body)].filter(Boolean).join(' · ')}</div>
+            <p className="mt-2">C’est fait pour {ciDay === 0 ? 'aujourd’hui' : 'hier'}, tu peux souffler. 🌈</p>
+            <button onClick={() => { setDraft(saved); setEditing(true); }} className="wob mt-3 rounded-2xl border-[3px] bg-white px-4 py-2 font-semibold" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>Modifier</button>
+          </Card>
+        ) : (
+          <>
+            <div className="text-center font-semibold">{count === 0 ? 'Choisis une réponse par ligne (une seule suffit)' : count + ' sur 3 choisi' + (count > 1 ? 'es' : 'e') + ' ⭐'}</div>
+            {Pick({ title: '1. ⚡ Ton énergie et ton cerveau', opts: ENERGY, field: 'energy', color: '#FFE11A' })}
+            {Pick({ title: '2. 🌦️ Ta météo intérieure', opts: MOOD, field: 'mood', color: '#B79CFF' })}
+            {Pick({ title: '3. 🫶 Ton corps', opts: BODY, field: 'body', color: '#FF8FC7' })}
+            <button onClick={save} className="wob w-full rounded-3xl border-4 bg-[#2F5BFF] text-white py-4 text-xl font-bold" style={{ borderColor: INK, boxShadow: '5px 5px 0 ' + INK, opacity: count ? 1 : .6 }}>Enregistrer ma journée ✨</button>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const Calendar = () => {
+    const y = month.getFullYear(), m = month.getMonth();
+    const first = new Date(y, m, 1), offset = (first.getDay() + 6) % 7, nd = new Date(y, m+1, 0).getDate();
+    const cells = [...Array(offset).fill(null), ...Array.from({ length: nd }, (_, i) => new Date(y, m, i+1))];
+    const si = info(parse(sel)), sc = data.checkins[sel];
+    const mname = month.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <button aria-label="Mois précédent" onClick={() => setMonth(new Date(y, m-1, 1))} className="rounded-full border-4 bg-white p-2" style={{ borderColor: INK }}><Icon n="left"/></button>
+          <h2 className="text-2xl font-bold capitalize">{mname}</h2>
+          <button aria-label="Mois suivant" onClick={() => setMonth(new Date(y, m+1, 1))} className="rounded-full border-4 bg-white p-2" style={{ borderColor: INK }}><Icon n="right"/></button>
+        </div>
+        <Card className="!p-2">
+          <div className="grid grid-cols-7 gap-1 text-center text-xs font-bold mb-1">{['L','M','M','J','V','S','D'].map((x, i) => <div key={i}>{x}</div>)}</div>
+          <div className="grid grid-cols-7 gap-1">
+            {cells.map((c, i) => {
+              if (!c) return <div key={i}/>;
+              const k = ymd(c), n = info(c), isT = k === tk, isS = k === sel, past = c < today;
+              const real = n && n.isReal;
+              return (
+                <button key={i} onClick={() => setSel(k)} className="aspect-square rounded-xl flex flex-col items-center justify-center text-sm font-semibold relative" style={{ border: (isS || isT) ? '3px solid ' + INK : '2px dashed #e6dcc3', background: n && n.period ? (real || past ? '#FF3B4E' : '#FFD3D8') : n && n.tdpm ? '#E9E1FF' : '#fff', color: n && n.period && (real || past) ? '#fff' : INK }}>
+                  <span>{c.getDate()}</span>
+                  <span className="text-[11px] leading-none">{n && n.ovul ? '⭐' : n && n.tdpm && !n.period ? '☁️' : ''}{data.checkins[k] ? '•' : ''}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+        <div className="flex flex-wrap gap-2 text-sm font-medium">
+          <span className="rounded-full border-2 px-2 bg-[#FF3B4E] text-white" style={{ borderColor: INK }}>règles</span>
+          <span className="rounded-full border-2 px-2 bg-[#FFD3D8]" style={{ borderColor: INK }}>règles prévues</span>
+          <span className="rounded-full border-2 px-2 bg-[#FFF4B8]" style={{ borderColor: INK }}>⭐ ovulation</span>
+          <span className="rounded-full border-2 px-2 bg-[#E9E1FF]" style={{ borderColor: INK }}>☁️ zone TDPM probable</span>
+        </div>
+        <Card color="#FFF4B8">
+          <div className="font-bold capitalize">{parse(sel).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+          <div className="text-sm">{si ? 'Jour ' + si.d + ' du cycle' + (si.isReal ? '' : ' (estimation)') : 'Pas d’info pour ce jour, et c’est très bien comme ça.'}</div>
+          <div className="text-3xl mt-1">{sc ? [sc.energy, sc.mood, sc.body].filter(Boolean).join(' ') : <span className="text-sm">Aucun check-in. Aucun souci. 🌼</span>}</div>
+          {parse(sel) <= today && (data.starts.includes(sel)
+            ? <button onClick={() => removeStart(sel)} className="wob mt-2 rounded-2xl border-[3px] bg-white px-3 py-2 text-sm font-semibold" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>Retirer ce début de règles</button>
+            : <button onClick={() => addStartOn(sel)} className="wob mt-2 rounded-2xl border-[3px] bg-[#FF3B4E] text-white px-3 py-2 text-sm font-semibold" style={{ borderColor: INK, boxShadow: '3px 3px 0 ' + INK }}>Mes règles ont commencé ce jour-là</button>)}
+        </Card>
+        <p className="text-center text-sm opacity-70">Les jours sans notes comptent autant que les autres. Il n’y a rien à rattraper. 💛</p>
+      </div>
+    );
+  };
+
+  const nav = [['home','home','Accueil'],['checkin','smile','Check-in'],['cal','cal','Calendrier'],['shield','shield','Bouclier']];
+  const cols = { home:'#FFE11A', checkin:'#FF8FC7', cal:'#7ED957', shield:'#B79CFF' };
+  return (
+    <div className="max-w-md mx-auto px-4 pt-4 pb-32">
+      <Confetti burst={burst}/>
+      {tab === 'home' && Home()}
+      {tab === 'checkin' && Checkin()}
+      {tab === 'cal' && Calendar()}
+      {tab === 'shield' && Shield()}
+      <div className="text-center mt-6"><button onClick={resetDemo} className="text-sm underline opacity-60">Remettre les données de démo</button></div>
+      {toast && (
+        <div className="fixed left-0 right-0 z-50 px-4 pop" style={{ bottom: 'calc(env(safe-area-inset-bottom,0px) + 84px)' }}>
+          <div className="max-w-md mx-auto rounded-2xl border-4 bg-white px-4 py-3 font-semibold flex items-center justify-between gap-3" style={{ borderColor: INK, boxShadow: '4px 4px 0 ' + INK }} role="status">
+            <span>{toast.msg}</span>
+            {toast.undo && <button onClick={() => { setData(prev.current); setToast(null); }} className="underline text-sm shrink-0">Annuler</button>}
+          </div>
+        </div>
+      )}
+      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF7] border-t-4" style={{ borderColor: INK, paddingBottom: 'env(safe-area-inset-bottom,0px)' }}>
+        <div className="max-w-md mx-auto grid grid-cols-4 gap-1 p-2">
+          {nav.map(([id, ic, l]) => (
+            <button key={id} onClick={() => setTab(id)} className="rounded-2xl py-2 flex flex-col items-center text-xs font-bold border-[3px]" style={{ borderColor: tab === id ? INK : 'transparent', background: tab === id ? cols[id] : 'transparent' }}>
+              <Icon n={ic}/>{l}
+            </button>
+          ))}
+        </div>
+      </nav>
+    </div>
+  );
+}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
